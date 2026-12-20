@@ -1,0 +1,152 @@
+name: panda-connect
+kind: driver
+version: 0.1.0
+license: AGPL-3.0-only
+contract_major: 1
+require:
+  core: ">=0.1.0-beta.4"
+  core-driver.state: "*"
+  core-driver.capabilities: "*"
+  core-driver.ended: "*"
+options:
+  - key: timeout
+    type: duration
+    default: 15s
+    summary: Maximum time for the MQTT handshake, printer identity check, and status refresh.
+  - key: stale_after
+    type: duration
+    default: 2m0s
+    summary: End the session if no printer telemetry arrives within this time.
+platforms:
+  - linux_arm64
+title: Panda Connect (X1 Carbon Monitor)
+summary: Read-only local MQTT monitoring for Bambu Lab X1 Carbon printers.
+issue_tracker: https://github.com/skaronator/panda-connect/issues
+lifecycle: experimental
+driver:
+  dialect:
+    brands:
+      - Bambu Lab
+    needs: address
+    models:
+      - model: X1 Carbon
+        display_name: Bambu Lab X1 Carbon
+        vendor: Bambu Lab
+    states:
+      states:
+        - state: IDLE
+          display_name: IDLE
+          accepts:
+            - core.command.send_state_info
+        - state: BUSY
+          display_name: BUSY
+          accepts:
+            - core.command.send_state_info
+        - state: PRINTING
+          display_name: PRINTING
+          accepts:
+            - core.command.send_state_info
+        - state: PAUSED
+          display_name: PAUSED
+          accepts:
+            - core.command.send_state_info
+        - state: FINISHED
+          display_name: FINISHED
+          accepts:
+            - core.command.send_state_info
+        - state: ERROR
+          display_name: ERROR
+          accepts:
+            - core.command.send_state_info
+        - state: UNKNOWN
+          display_name: UNKNOWN
+          accepts:
+            - core.command.send_state_info
+      transitions:
+        - from: IDLE
+          to: BUSY
+        - from: IDLE
+          to: PRINTING
+        - from: IDLE
+          to: PAUSED
+        - from: IDLE
+          to: FINISHED
+        - from: IDLE
+          to: ERROR
+        - from: IDLE
+          to: UNKNOWN
+        - from: BUSY
+          to: IDLE
+        - from: BUSY
+          to: PRINTING
+        - from: BUSY
+          to: PAUSED
+        - from: BUSY
+          to: FINISHED
+        - from: BUSY
+          to: ERROR
+        - from: BUSY
+          to: UNKNOWN
+        - from: PRINTING
+          to: IDLE
+        - from: PRINTING
+          to: BUSY
+        - from: PRINTING
+          to: PAUSED
+        - from: PRINTING
+          to: FINISHED
+        - from: PRINTING
+          to: ERROR
+        - from: PRINTING
+          to: UNKNOWN
+        - from: PAUSED
+          to: IDLE
+        - from: PAUSED
+          to: BUSY
+        - from: PAUSED
+          to: PRINTING
+        - from: PAUSED
+          to: FINISHED
+        - from: PAUSED
+          to: ERROR
+        - from: PAUSED
+          to: UNKNOWN
+        - from: FINISHED
+          to: IDLE
+        - from: FINISHED
+          to: BUSY
+        - from: FINISHED
+          to: PRINTING
+        - from: FINISHED
+          to: PAUSED
+        - from: FINISHED
+          to: ERROR
+        - from: FINISHED
+          to: UNKNOWN
+        - from: ERROR
+          to: IDLE
+        - from: ERROR
+          to: BUSY
+        - from: ERROR
+          to: PRINTING
+        - from: ERROR
+          to: PAUSED
+        - from: ERROR
+          to: FINISHED
+        - from: ERROR
+          to: UNKNOWN
+        - from: UNKNOWN
+          to: IDLE
+        - from: UNKNOWN
+          to: BUSY
+        - from: UNKNOWN
+          to: PRINTING
+        - from: UNKNOWN
+          to: PAUSED
+        - from: UNKNOWN
+          to: FINISHED
+        - from: UNKNOWN
+          to: ERROR
+  baseline:
+    core.command.send_state_info:
+      flag: true

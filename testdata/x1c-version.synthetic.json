@@ -1,0 +1,1 @@
+{"info":{"command":"get_version","sequence_id":"1","module":[{"name":"ota","product_name":"Bambu Lab X1-Carbon","sn":"X1C-TEST-001","sw_ver":"01.12.01.00"},{"name":"ams/0","product_name":"AMS (1)","sn":"AMS-TEST-001","sw_ver":"00.00.06.75"},{"name":"ams/1","product_name":"AMS (2)","sn":"AMS-TEST-002","sw_ver":"00.00.06.75"}]}}

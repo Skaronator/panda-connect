@@ -2,6 +2,8 @@ package bambu
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -130,6 +132,321 @@ func TestCatalogReadOnlyProfiles(t *testing.T) {
 				t.Fatalf("inferred a tool assignment: %s", patch)
 			}
 		})
+	}
+}
+
+func TestX1CFinishReplayAndReconnect(t *testing.T) {
+	if _, ok := modelForProduct("Bambu Lab X1 Carbon"); ok {
+		t.Fatal("unhyphenated X1 Carbon spelling should not match")
+	}
+	m, ok := modelForProduct("Bambu Lab X1-Carbon")
+	if !ok || m.device.Model != "X1 Carbon" || m.device.DisplayName != "Bambu Lab X1 Carbon" || !m.monitorOnly() {
+		t.Fatalf("unexpected X1 Carbon profile: ok=%v profile=%+v", ok, m)
+	}
+
+	p := startModelFake(t, "X1C-TEST-001", "x1c-version.synthetic.json", "x1c-finish.synthetic.json")
+	d := NewDriver(time.Second)
+
+	// Unhyphenated spelling must still fail closed before requesting telemetry.
+	p.version = []byte(strings.ReplaceAll(string(p.version), "Bambu Lab X1-Carbon", "Bambu Lab X1 Carbon"))
+	if s, err := d.Connect(t.Context(), p.endpoint, d.Baseline()); err == nil || s != nil {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatal("accepted unhyphenated Bambu Lab X1 Carbon spelling")
+	}
+	if p.requests.Load() != 1 {
+		t.Fatalf("expected only get_version for refused spelling, got %d requests", p.requests.Load())
+	}
+
+	p.version = fixture(t, "x1c-version.synthetic.json")
+	wantOutcome := strconv.Quote(string(connectorapi.JobFinished))
+	checkState := func(t *testing.T, state map[string]json.RawMessage, initial bool) {
+		t.Helper()
+		want := map[string]string{
+			"/state":                            `"FINISHED"`,
+			"/bambu/gcode_state":                `"FINISH"`,
+			connectorapi.JobStatePath:           `"FINISHED"`,
+			connectorapi.JobOutcomePath:         wantOutcome,
+			connectorapi.JobIDPath:              `"task:1001"`,
+			connectorapi.JobDisplayPath:         `"Sample Job"`,
+			connectorapi.JobPathPath:            `"sample-job.gcode.3mf"`,
+			connectorapi.JobProgressPath:        "100",
+			connectorapi.JobTimeRemainingPath:   "0",
+			"/temperature/bed":                  "23",
+			"/temperature/bed_target":           "0",
+			"/tools/0/nozzle_temp":              "26",
+			"/tools/0/nozzle_target_temp":       "0",
+			"/tools/0/features/nozzle_diameter": "0.4",
+			"/bambu/layer":                      "17",
+			"/bambu/total_layers":               "17",
+			"/bambu/print_error":                "0",
+			"/bambu/hms":                        "[]",
+		}
+		if initial {
+			want[connectorapi.ToolCountPath] = "1"
+		}
+		for path, expected := range want {
+			if got := string(state[path]); got != expected {
+				t.Errorf("%s = %q, want %q (all: %s)", path, got, expected, state)
+			}
+		}
+		for path := range state {
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Errorf("unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", path, state[path])
+			}
+		}
+		if got := string(state["/temperature/chamber"]); got != "null" {
+			t.Errorf("/temperature/chamber = %q, want null when absent", got)
+		}
+		if initial {
+			cleaned := make(map[string]json.RawMessage, len(state))
+			for path, raw := range state {
+				if string(raw) != "null" {
+					cleaned[path] = raw
+				}
+			}
+			tree := connectorapi.ReadTools(cleaned)
+			if head := tree.Tool("0"); head == nil || !head.HasFeeder() || head.Feeder.SlotCount != 8 || head.Feeder.Model != "" {
+				t.Errorf("unexpected X1C finish feeder: %+v", head)
+			}
+			if len(tree.Slots("0")) != 8 {
+				t.Errorf("unexpected X1C finish slots: %v", tree.Slots("0"))
+			}
+			if slot := tree.Tool("0.0"); slot == nil || slot.Material != nil || slot.Reported != nil || slot.Active != nil {
+				t.Errorf("X1C finish synthetic frame invented occupancy or selection: %+v", slot)
+			}
+		}
+	}
+
+	var first connectorapi.Identity
+	for i := 0; i < 2; i++ {
+		s, err := d.Connect(t.Context(), p.endpoint, d.Baseline())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		id := s.Identity()
+		wantID := connectorapi.Identity{
+			Vendor:   "Bambu Lab",
+			Model:    "X1 Carbon",
+			Serial:   "X1C-TEST-001",
+			UnitUID:  "bambu:X1C-TEST-001",
+			Firmware: connectorapi.NewFirmwareLabel("01.12.01.00"),
+		}
+		if id != wantID {
+			t.Fatalf("identity = %+v, want %+v", id, wantID)
+		}
+		caps, _ := s.Capabilities()
+		probeCaps := s.(connectorapi.ReportsProbe).Probe()
+		if len(caps) != 1 || !caps.Has(VerbSendStateInfo) || len(probeCaps) != 1 || !probeCaps.Has(VerbSendStateInfo) {
+			t.Fatalf("expected read-only capabilities, got caps=%v probe=%v", caps, probeCaps)
+		}
+		if _, ok := s.(connectorapi.Filesystem); ok {
+			t.Fatal("X1 Carbon monitor session exposes filesystem")
+		}
+		if _, ok := s.(connectorapi.Transfers); ok {
+			t.Fatal("X1 Carbon monitor session exposes transfers")
+		}
+		for _, verb := range []connectorapi.Capability{
+			VerbPausePrint, VerbResumePrint, VerbStopPrint, VerbNozzleTemperature, VerbBedTemperature,
+			VerbStartPrint, connectorapi.VerbSendInfo, connectorapi.VerbSendFileInfo, connectorapi.VerbFileUpload,
+		} {
+			if result, err := s.Do(t.Context(), connectorapi.Command{Verb: verb}); err == nil || result.OK {
+				t.Fatalf("X1 Carbon monitor accepted %s: %+v, %v", verb, result, err)
+			}
+		}
+		state := readUntil(t, s.State(), "/state")
+		checkState(t, state, true)
+		if result, err := s.Do(t.Context(), connectorapi.Command{Verb: VerbSendStateInfo}); err != nil || !result.OK {
+			t.Fatalf("unmarked X1C snapshot did not satisfy refresh: %+v, %v", result, err)
+		}
+		checkState(t, readUntil(t, s.State(), "/state"), false)
+		if i == 0 {
+			first = id
+			p.disconnect()
+		} else if id != first {
+			t.Fatalf("identity changed across reconnect: %+v != %+v", id, first)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Replay 54 identical unmarked push_status frames plus a sparse unmarked update.
+	parser := telemetry.NewStandard(m.monitor)
+	frame := fixture(t, "x1c-finish.synthetic.json")
+	for i := 0; i < 54; i++ {
+		patches, full, status, err := parser.Parse(frame)
+		if err != nil || !full || !status {
+			t.Fatalf("frame %d classification: full=%v status=%v err=%v", i+1, full, status, err)
+		}
+		values := patchValues(patches)
+		if values["/state"] != `"FINISHED"` || values[connectorapi.JobStatePath] != `"FINISHED"` ||
+			values[connectorapi.JobOutcomePath] != wantOutcome || values[connectorapi.JobIDPath] != `"task:1001"` ||
+			values["/temperature/bed"] != "23" || values["/temperature/bed_target"] != "0" ||
+			values["/tools/0/nozzle_temp"] != "26" || values["/tools/0/nozzle_target_temp"] != "0" ||
+			values["/tools/0/features/nozzle_diameter"] != "0.4" {
+			t.Fatalf("frame %d unexpected replay projection: %v", i+1, values)
+		}
+	}
+	if _, full, status, err := parser.Parse([]byte(`{"print":{"command":"push_status","gcode_state":"RUNNING","mc_percent":25}}`)); err != nil || full || status {
+		t.Fatalf("sparse unmarked frame should be ignored: full=%v status=%v err=%v", full, status, err)
+	}
+}
+
+func TestX1CRunningReplayAndReconnect(t *testing.T) {
+	m, ok := modelForProduct("Bambu Lab X1-Carbon")
+	if !ok || m.device.Model != "X1 Carbon" || !m.monitorOnly() {
+		t.Fatalf("unexpected X1 Carbon profile: ok=%v profile=%+v", ok, m)
+	}
+	p := startModelFake(t, "X1C-TEST-001", "x1c-version.synthetic.json", "x1c-running.synthetic.json")
+	// Calibration capture reported no AMS modules in get_version.
+	p.version = []byte(`{"info":{"command":"get_version","sequence_id":"2","module":[{"name":"ota","product_name":"Bambu Lab X1-Carbon","sn":"X1C-TEST-001","sw_ver":"01.12.01.00"}]}}`)
+	d := NewDriver(time.Second)
+
+	checkState := func(t *testing.T, state map[string]json.RawMessage, initial bool) {
+		t.Helper()
+		want := map[string]string{
+			"/state":                            `"PRINTING"`,
+			"/bambu/gcode_state":                `"RUNNING"`,
+			connectorapi.JobStatePath:           `"PRINTING"`,
+			connectorapi.JobOutcomePath:         "null",
+			connectorapi.JobIDPath:              `"task:2002"`,
+			connectorapi.JobDisplayPath:         `"Sample Calibration"`,
+			connectorapi.JobPathPath:            `"sample-calibration.gcode.3mf"`,
+			connectorapi.JobProgressPath:        "25",
+			connectorapi.JobTimeRemainingPath:   "1860",
+			"/temperature/bed":                  "55",
+			"/temperature/bed_target":           "55",
+			"/tools/0/nozzle_temp":              "246",
+			"/tools/0/nozzle_target_temp":       "245",
+			"/tools/0/features/nozzle_diameter": "0.4",
+			"/bambu/layer":                      "24",
+			"/bambu/total_layers":               "350",
+			"/bambu/print_error":                "0",
+			"/bambu/hms":                        "[]",
+		}
+		if initial {
+			want[connectorapi.ToolCountPath] = "1"
+		}
+		for path, expected := range want {
+			if got := string(state[path]); got != expected {
+				t.Errorf("%s = %q, want %q (all: %s)", path, got, expected, state)
+			}
+		}
+		for path := range state {
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Errorf("unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", path, state[path])
+			}
+		}
+		if got := string(state["/temperature/chamber"]); got != "null" {
+			t.Errorf("/temperature/chamber = %q, want null when absent", got)
+		}
+		if initial {
+			if got := string(state["/bambu/external_spool/active"]); got != "true" {
+				t.Errorf("/bambu/external_spool/active = %q, want true", got)
+			}
+			if got := string(state[connectorapi.ToolPath("0", connectorapi.FeederSlotCount)]); got != "null" {
+				t.Errorf("feeder slot_count = %q, want null when topology absent", got)
+			}
+		}
+	}
+
+	var first connectorapi.Identity
+	for i := 0; i < 2; i++ {
+		s, err := d.Connect(t.Context(), p.endpoint, d.Baseline())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		id := s.Identity()
+		wantID := connectorapi.Identity{
+			Vendor:   "Bambu Lab",
+			Model:    "X1 Carbon",
+			Serial:   "X1C-TEST-001",
+			UnitUID:  "bambu:X1C-TEST-001",
+			Firmware: connectorapi.NewFirmwareLabel("01.12.01.00"),
+		}
+		if id != wantID {
+			t.Fatalf("identity = %+v, want %+v", id, wantID)
+		}
+		caps, _ := s.Capabilities()
+		probeCaps := s.(connectorapi.ReportsProbe).Probe()
+		if len(caps) != 1 || !caps.Has(VerbSendStateInfo) || len(probeCaps) != 1 || !probeCaps.Has(VerbSendStateInfo) {
+			t.Fatalf("expected read-only capabilities, got caps=%v probe=%v", caps, probeCaps)
+		}
+		checkState(t, readUntil(t, s.State(), "/state"), true)
+		if result, err := s.Do(t.Context(), connectorapi.Command{Verb: VerbSendStateInfo}); err != nil || !result.OK {
+			t.Fatalf("unmarked X1C RUNNING snapshot did not satisfy refresh: %+v, %v", result, err)
+		}
+		checkState(t, readUntil(t, s.State(), "/state"), false)
+		if i == 0 {
+			first = id
+			p.disconnect()
+		} else if id != first {
+			t.Fatalf("identity changed across reconnect: %+v != %+v", id, first)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Replay 55 unmarked RUNNING full snapshots across the three representative calibration samples.
+	var base map[string]map[string]any
+	if err := json.Unmarshal(fixture(t, "x1c-running.synthetic.json"), &base); err != nil {
+		t.Fatal(err)
+	}
+	samples := []struct {
+		percent, remainingMin, layer, nozzle int
+		wantETA                              string
+	}{
+		{24, 31, 22, 245, "1860"},
+		{25, 31, 24, 246, "1860"},
+		{26, 30, 32, 245, "1800"},
+	}
+	parser := telemetry.NewStandard(m.monitor)
+	for i := 0; i < 55; i++ {
+		sample := samples[i*len(samples)/55]
+		base["print"]["mc_percent"] = sample.percent
+		base["print"]["mc_remaining_time"] = sample.remainingMin
+		base["print"]["layer_num"] = sample.layer
+		base["print"]["nozzle_temper"] = sample.nozzle
+		frame, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patches, full, status, err := parser.Parse(frame)
+		if err != nil || !full || !status {
+			t.Fatalf("frame %d classification: full=%v status=%v err=%v", i+1, full, status, err)
+		}
+		values := patchValues(patches)
+		if values["/state"] != `"PRINTING"` || values[connectorapi.JobStatePath] != `"PRINTING"` ||
+			values[connectorapi.JobOutcomePath] != "null" || values[connectorapi.JobIDPath] != `"task:2002"` ||
+			values[connectorapi.JobProgressPath] != strconv.Itoa(sample.percent) ||
+			values[connectorapi.JobTimeRemainingPath] != sample.wantETA ||
+			values["/bambu/layer"] != strconv.Itoa(sample.layer) ||
+			values["/bambu/total_layers"] != "350" ||
+			values["/temperature/bed"] != "55" || values["/temperature/bed_target"] != "55" ||
+			values["/tools/0/nozzle_temp"] != strconv.Itoa(sample.nozzle) ||
+			values["/tools/0/nozzle_target_temp"] != "245" ||
+			values["/tools/0/features/nozzle_diameter"] != "0.4" ||
+			values["/bambu/print_error"] != "0" || values["/bambu/hms"] != "[]" ||
+			values["/temperature/chamber"] != "null" {
+			t.Fatalf("frame %d unexpected RUNNING projection: %v", i+1, values)
+		}
+		wantExt := ""
+		if i == 0 {
+			wantExt = "true"
+		}
+		if values["/bambu/external_spool/active"] != wantExt {
+			t.Fatalf("frame %d /bambu/external_spool/active = %q, want %q", i+1, values["/bambu/external_spool/active"], wantExt)
+		}
+		for path := range values {
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Fatalf("frame %d unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", i+1, path, values[path])
+			}
+		}
 	}
 }
 

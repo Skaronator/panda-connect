@@ -21,9 +21,9 @@ type modelProfile struct {
 }
 
 // Candidate products must match ota.product_name exactly. Outside H3C, A1
-// mini and P2S the spelling comes from the catalog, not a version capture.
-// An unmatched candidate needs a capture; never infer identity from a preset,
-// an accessory module, or the serial prefix.
+// mini, P2S and X1 Carbon the spelling comes from the catalog, not a version
+// capture. An unmatched candidate needs a capture; never infer identity from
+// a preset, an accessory module, or the serial prefix.
 var enabledModels = [...]modelProfile{
 	{product: "Bambu Lab H3C", device: connectorapi.DeviceModel{Model: modelH3C, DisplayName: "Bambu Lab H3C", Vendor: "Bambu Lab"},
 		rackInventory: true, controls: true, storage: true, dispatch: true,
@@ -36,7 +36,8 @@ var enabledModels = [...]modelProfile{
 	monitorCandidate("P1P", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	monitorCandidate("P1S", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	monitorCandidate("X1", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
-	monitorCandidate("X1 Carbon", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
+	{product: "Bambu Lab X1-Carbon", device: connectorapi.DeviceModel{Model: "X1 Carbon", DisplayName: "Bambu Lab X1 Carbon", Vendor: "Bambu Lab"},
+		monitor: telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true, X1CAMS: true, UnpackedChamberTemp: true}},
 	monitorCandidate("X1E", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	monitorCandidate("X2D", telemetry.StandardOptions{AllowUnmarkedSnapshot: true, PackedTemps: true}),
 	monitorCandidate("H2S", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),

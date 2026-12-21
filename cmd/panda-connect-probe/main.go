@@ -25,13 +25,37 @@ func main() {
 	pin := flag.String("tls-fingerprint", os.Getenv("BAMBU_TLS_FINGERPRINT"), "SHA-256 certificate fingerprint")
 	inspect := flag.Bool("inspect-certificate", false, "inspect the unauthenticated certificate without sending credentials")
 	duration := flag.Duration("duration", 10*time.Second, "how long to read telemetry after the handshake")
+	captureIdentity := flag.Bool("capture-identity", false, "read-only capture of get_version and pushall responses, allowing unknown product names")
+	captureFile := flag.String("capture-file", "", "private output path inside an ignored .secrets directory for -capture-identity")
+	captureMaxBytes := flag.Int64("capture-max-bytes", defaultCaptureMaxBytes, "maximum capture file size in bytes for -capture-identity")
 	flag.Parse()
+	captureFlagSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "capture-file" || f.Name == "capture-max-bytes" {
+			captureFlagSet = true
+		}
+	})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	var err error
-	if *inspect {
+	switch {
+	case *inspect && *captureIdentity:
+		err = fmt.Errorf("-inspect-certificate and -capture-identity cannot be used together")
+	case captureFlagSet && !*captureIdentity:
+		err = fmt.Errorf("-capture-file and -capture-max-bytes require -capture-identity")
+	case *inspect:
 		err = inspectCertificate(ctx, *address)
-	} else {
+	case *captureIdentity:
+		err = runCapture(ctx, captureOptions{
+			address:     *address,
+			serial:      *serial,
+			codeFile:    *codeFile,
+			pin:         *pin,
+			duration:    *duration,
+			captureFile: *captureFile,
+			maxBytes:    *captureMaxBytes,
+		}, os.Stdout)
+	default:
 		err = probe(ctx, *address, *serial, *codeFile, *pin, *duration)
 	}
 	if err != nil {

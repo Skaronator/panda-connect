@@ -150,6 +150,10 @@ func (d *Driver) Baseline() connectorapi.Set {
 // Connect authenticates, checks the reported identity and waits for initial telemetry.
 // ctx bounds the handshake, not the lifetime of the returned session.
 func (d *Driver) Connect(ctx context.Context, endpoint connectorapi.Endpoint, profile connectorapi.Set) (connectorapi.Session, error) {
+	return d.connect(ctx, endpoint, profile, d.Baseline(), "")
+}
+
+func (d *Driver) connect(ctx context.Context, endpoint connectorapi.Endpoint, profile, ceiling connectorapi.Set, allowedProduct string) (connectorapi.Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -236,6 +240,9 @@ func (d *Driver) Connect(ctx context.Context, endpoint connectorapi.Endpoint, pr
 		if answer.err != nil {
 			return nil, answer.err
 		}
+		if allowedProduct != "" && (answer.model.product != allowedProduct || !answer.model.monitorOnly()) {
+			return nil, DeviceUnreachable.New("the reported printer model is not allowed by this monitor profile")
+		}
 		s.identity = answer.identity
 		model = answer.model
 	case <-ctx.Done():
@@ -243,8 +250,11 @@ func (d *Driver) Connect(ctx context.Context, endpoint connectorapi.Endpoint, pr
 	case <-s.done:
 		return nil, DeviceUnreachable.New("printer disconnected during identification")
 	}
-	s.caps = model.capabilities().Intersect(d.Baseline()).Intersect(profile)
-	if model.storage {
+	s.caps = model.capabilities().Intersect(ceiling).Intersect(profile)
+	if allowedProduct != "" {
+		s.caps = s.caps.Intersect(X1CBaseline())
+	}
+	if model.storage && allowedProduct == "" {
 		s.storage, err = storageEndpoint(address, endpoint.Options, tlsConfig)
 		if err != nil {
 			return nil, err
@@ -253,7 +263,7 @@ func (d *Driver) Connect(ctx context.Context, endpoint connectorapi.Endpoint, pr
 			delete(s.caps, connectorapi.VerbFileUpload)
 		}
 	}
-	if model.dispatch {
+	if model.dispatch && allowedProduct == "" {
 		s.approvals, err = loadApprovals(endpoint.Options["print_manifest_file"])
 		if err != nil {
 			return nil, err
@@ -275,7 +285,7 @@ func (d *Driver) Connect(ctx context.Context, endpoint connectorapi.Endpoint, pr
 		return nil, DeviceUnreachable.New("printer disconnected before initial telemetry")
 	}
 	success = true
-	if model.monitorOnly() {
+	if model.monitorOnly() || allowedProduct != "" {
 		return monitorSession{Session: s, CountsLink: s, ReportsProbe: s}, nil
 	}
 	return s, nil

@@ -55,7 +55,11 @@ func TestHTTPMJPEGFrames(t *testing.T) {
 }
 
 func TestEncoderFailureClosesBlockedInput(t *testing.T) {
-	c := &Camera{ffmpeg: "/bin/false", life: t.Context()}
+	falsePath, err := exec.LookPath("false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Camera{ffmpeg: falsePath, life: t.Context()}
 	input, feed := io.Pipe()
 	defer feed.Close()
 	stream, err := c.transcode(input)

@@ -18,7 +18,8 @@ connection, the Bambu Connect app, or a local Prusa Connect checkout. The
 | --- | --- |
 | H3C (`01.01.03.00`) | Live monitoring, PrintTool and AMS 3H inventory, FTPS browsing, and H.264 video over WebRTC. The live API returned control descriptors and rejected invalid inputs. Valid controls, uploads, and print starts have only been tested with a printer fake. |
 | A1 mini (`01.07.02.00`) and P2S (`01.02.00.00`) | Read-only monitoring tested with fakes. The firmware versions come from fixtures. |
-| A1, A2L, P1P, P1S, X1, X1 Carbon, X1E, X2D, H2S, H2D, H2D Pro, H2C | Read-only profiles with synthetic handshake coverage. Monitoring is unverified. |
+| X1 Carbon (`01.12.01.00`) | Live read-only monitoring on stock Prusa Connect `0.1.0-beta.4` with two AMS units. See [X1 Carbon status](#x1-carbon-status). |
+| A1, A2L, P1P, P1S, X1, X1E, X2D, H2S, H2D, H2D Pro, H2C | Read-only profiles with synthetic handshake coverage. Monitoring is unverified. |
 
 Read-only profiles report printer state, nozzle and bed readings, and error
 codes when available. They expose only status refresh. Controls, inventory,
@@ -62,7 +63,7 @@ Mode**. For read-only testing, start with Developer Mode off.
    that UID (for example mode `0644` inside the private `0700` directory).
    Do not use `0600` owned by a different UID, or the container cannot read it.
 
-3. Enroll the TLS certificate from a trusted local network. With Go 1.26.11 or
+3. Enroll the TLS certificate from a trusted local network. With Go 1.27.5 or
    newer on the host:
 
    ```sh
@@ -163,6 +164,140 @@ firmware, LAN settings, and attached accessories.
 An informational `no_capability_profile` issue is expected. Check
 `GET /api/v1/devices/{id}/capabilities` for the commands and arguments actually
 available to the device; the host's authorization verb list is broader.
+
+### Read-only identity capture
+
+To inspect an unprofiled printer's `get_version` and `pushall` replies without
+relaxing model validation in the driver, run `cmd/panda-connect-probe` with
+`-capture-identity`:
+
+```sh
+go run ./cmd/panda-connect-probe \
+  -address $BAMBU_ADDRESS \
+  -serial $BAMBU_SERIAL \
+  -access-code-file .secrets/access_code \
+  -tls-fingerprint $BAMBU_TLS_FINGERPRINT \
+  -capture-identity \
+  -capture-file .secrets/capture.jsonl \
+  -duration 1m \
+  -capture-max-bytes 4194304
+```
+
+- `-capture-identity` accepts unknown `ota.product_name` values while keeping
+  exact SHA-256 `-tls-fingerprint` pinning (no `ca_file` or unverified TLS),
+  single-`ota` serial verification, and only `info.get_version` followed by a
+  single `pushing.pushall`.
+- `-inspect-certificate` cannot be combined with `-capture-identity`;
+  `-capture-file` and `-capture-max-bytes` require `-capture-identity`.
+- `-duration` must be greater than `0` and at most `10m`. `-capture-max-bytes`
+  defaults to `4194304` (4 MiB) and must be between `1` and `16777216` (16 MiB).
+  Individual MQTT frames are capped at 256 KiB and the receive queue at 16
+  frames.
+- `-capture-file` must be a direct child `<existing-parent>/.secrets/<filename>`
+  with no `..` traversal or symlinks. The `.secrets` directory must be private
+  (mode `0700`; created `0700` if missing), and the file is created exclusively
+  (`O_EXCL`, mode `0600`). Inside a Git work tree, `git check-ignore -q` must
+  confirm the file is ignored; capture fails closed if `git` is missing.
+- The file is JSONL (schema version 1): a `meta` line followed by `frame` lines
+  starting with the verified `get_version` reply (`seq: 1`). Stdout prints only
+  a non-sensitive summary with counts, bytes, and `stop_reason` (`duration` or
+  `size_limit`), never credentials, serials, raw frames, or printer strings.
+- Pressing Ctrl-C (`SIGINT`) cancels immediately with `context.Canceled` rather
+  than reporting a handshake timeout. Canceling or failing before `meta` and the
+  verified `get_version` frame are written removes the newly created file; after
+  that point, already-written valid JSONL lines are synced and kept. Redact raw
+  captures in `.secrets/` before copying anything into `testdata/`.
+
+## Out-of-process X1C monitor module (Prusa Connect v0.1.0-beta.4)
+
+`cmd/panda-connect-module` packages a read-only Bambu Lab X1 Carbon monitor as
+an external `kind: driver` module over `sdk/driverwire` (`driverwire.Run`) for
+stock Prusa Connect `v0.1.0-beta.4` (`go 1.27.5`, SDK `v0.1.0-beta.4`). It is
+separate from the in-process H3C-capable driver and custom `server/` build.
+
+### X1 Carbon status
+
+**Monitoring only.** The Linux ARM64 module runs on stock Prusa Connect Local
+`0.1.0-beta.4`. The X1 Carbon used for live testing ran firmware `01.12.01.00`
+in **LAN-only mode** with two AMS units. Live checks confirmed all eight AMS
+slots, nozzle, bed and chamber temperatures, print progress
+and a switch from A2 to B2. Connect reported a pause during a filament feed
+fault. A fresh observer joined after the operator cleared the fault and resumed
+the print, then reported completion. The resume itself was not observed.
+
+With a simulated printer, the same stock server retained one job through a
+disconnect while paused and server restarts during printing and after completion.
+The repository includes reduced synthetic fixtures for the driver replay tests,
+not raw captures or a stock server installation.
+
+Status refresh is the only command. This module does not expose printer storage,
+thumbnails, uploads, camera feeds, print controls or filament usage counters.
+AMS material readings are not spool assignments. Stock beta.4 uses the module's
+baseline directly, so the UI can report that no capability profile matched
+even while monitoring works.
+
+### Module contract
+
+- **Module identity:** short name `panda-connect`, version `0.1.0`, license
+  `AGPL-3.0-only`, Go module path `github.com/skaronator/panda-connect`
+  (derived namespace `com.github.aux.skaronator.panda-connect`, qualified
+  driver type `com.github.aux.skaronator.panda-connect/panda-connect`).
+- **Narrowed contract:** both `cmd/panda-connect-module/module.yaml`
+  (`driver.dialect` / `driver.baseline`) and `internal/bambu.X1CMonitor` allow
+  only model `X1 Carbon` (exact `ota.product_name` `Bambu Lab X1-Carbon`) and
+  only verb `core.command.send_state_info`. All 7 normalized states declare
+  only autonomous transitions and accept only `core.command.send_state_info`.
+  H3C, A1 mini, P2S, unhyphenated `Bambu Lab X1 Carbon`, and unknown models are
+  refused after `get_version` before `pushall`. Control, storage, and transfer
+  verbs and interfaces (`Filesystem`, `FileManager`, `Transfers`) are omitted.
+- **Module settings (`options`):** optional `timeout` (`duration`, default
+  `15s`) and `stale_after` (`duration`, default `2m0s`). Unknown fields and
+  non-positive durations are rejected. Diagnostics log only to stderr; stdout
+  carries only the wire handshake and RPC stream.
+- **Allowed endpoint options:** `serial`, `access_code_file`, `tls_fingerprint`
+  or `ca_file` (not both; no unverified TLS), and optional `tls_server_name`.
+  Any other endpoint option (including `allow_uploads`, `print_manifest_file`,
+  and `ftps_port`) is rejected with `INVALID_CONFIG` before dialing.
+- **Manifest semantics note:** `module.yaml` requires `core: ">=0.1.0-beta.4"`
+  and `core-driver.state`, `core-driver.capabilities`, and `core-driver.ended`.
+  It omits `core-driver.content` and `core-driver.progress` because uploads are
+  absent. Under `v0.1.0-beta.4`, manifest `egress` entries accept only a static
+  `host` or a module-level `string`/`url` option, not per-endpoint
+  `endpoint.Address`, so `egress` is omitted even though the module dials each
+  configured endpoint address over TLS/MQTT (default port `8883`).
+- **Nested server alignment:** updating the root module to Go `1.27.5` and SDK
+  `v0.1.0-beta.4` required aligning `server/go.mod` to Go `1.27.5`,
+  `prusa-connect v0.1.0-beta.4`, and SDK `v0.1.0-beta.4` because its local
+  `replace` pulls the root SDK via MVS and beta.1 `resourcehost` did not
+  implement `deviceapi.Fleet.Send` or `storageapi.Files.Move`. `.github/workflows/ci.yml`
+  was bumped to Go `1.27.5`; `Dockerfile` keeps its pinned base-image digest.
+- **X1C telemetry projection:** only the `Bambu Lab X1-Carbon` profile maps
+  `print.ams` units `0..1` (trays `0..3`) onto head `0` feeder slots `0.0..0.7`
+  by stable index `4*unit+local`, omitting `feeder/model`, `feeder/type`, and
+  MMU codes. Active external spool selection (`tray_now: "254"`) is reported
+  under `/bambu/external_spool/...` (and on head `0` only when confirmed no
+  feeder is attached, `slot_count: 0`); unloaded `vt_tray` config and external
+  usage are never published. `/temperature/chamber` comes only from unpacked
+  `print.device.ctc.info.temp` in `0..120` °C with no target. Offline retest
+  captures confirm global `tray_now` values `1` (A2->`0.1`), `5` (B2->`0.5`),
+  `6` (B3->`0.6`), and `255` (none); `0, 2, 3, 4, 7` and `254` with attached AMS
+  remain unverified on hardware. Malformed optional AMS, `vt_tray`, or chamber
+  fields fail closed to unknown/cleared state without ending the monitor session.
+- **Reproducible Linux ARM64 packaging:**
+
+```sh
+./scripts/package-module.sh
+```
+
+Set `OUT_DIR` to write elsewhere (default: Git-ignored
+`bin/panda-connect-module/`). The script stages in a fresh temporary directory,
+never removes user directories, refuses to overwrite unrelated files inside an
+existing release directory, and writes:
+
+- `$OUT_DIR/panda-connect/module.yaml`
+- `$OUT_DIR/panda-connect/panda-connect_linux_arm64` (static, stripped, `-trimpath -buildvcs=false -ldflags="-s -w -buildid="`)
+- `$OUT_DIR/panda-connect/checksums.txt`
+- `$OUT_DIR/panda-connect-0.1.0.tar.gz` (sorted USTAR entries, no `./` prefix, `mtime=0`, `uid=gid=0`, gzip `mtime=0`)
 
 ## Driver endpoint options
 
@@ -294,7 +429,11 @@ tests use TLS MQTT, FTPS, and RTSP fakes and never contact a printer.
 
 [`testdata/`](testdata/) contains sanitized H3C captures, reduced public
 [A1 mini reports](https://github.com/sksat/bambu-rs/tree/ad3da2b6e86bae853eafc51d4fb487dc0efebf87/tests/fixtures),
-and a reduced public [P2S version reply](https://github.com/ClusterM/open-bamboo-networking/blob/fcba35db1036a3dd09dcae40c84a7bb792c48c8a/research/12.01-status.md).
+a reduced public [P2S version reply](https://github.com/ClusterM/open-bamboo-networking/blob/fcba35db1036a3dd09dcae40c84a7bb792c48c8a/research/12.01-status.md),
+and reduced synthetic X1 Carbon fixtures (`x1c-version.synthetic.json`,
+`x1c-finish.synthetic.json`, `x1c-running.synthetic.json`,
+`x1c-ams-a2-running.synthetic.json`, `x1c-ams-b2-pause-hms.synthetic.json`,
+`x1c-ams-b2-resumed.synthetic.json`, `x1c-ams-finish.synthetic.json`).
 Files ending in `.synthetic.json` are test inputs, not hardware captures.
 
 Dependencies are pinned in [`go.mod`](go.mod) and [`server/go.mod`](server/go.mod).

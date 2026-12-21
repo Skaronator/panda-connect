@@ -18,7 +18,7 @@ connection, the Bambu Connect app, or a local Prusa Connect checkout. The
 | --- | --- |
 | H3C (`01.01.03.00`) | Live monitoring, PrintTool and AMS 3H inventory, FTPS browsing, and H.264 video over WebRTC. The live API returned control descriptors and rejected invalid inputs. Valid controls, uploads, and print starts have only been tested with a printer fake. |
 | A1 mini (`01.07.02.00`) and P2S (`01.02.00.00`) | Read-only monitoring tested with fakes. The firmware versions come from fixtures. |
-| X1 Carbon (`01.12.01.00`) | Exact `ota.product_name` (`Bambu Lab X1-Carbon`), unmarked `FINISH`/`IDLE`/`RUNNING`/`PAUSE` `push_status` shapes, `tray_now` `1`/`5`/`6`/`255` (A2/B2/B3/none), pause `print_error`/HMS, and job ID continuity across driver restarts confirmed from sanitized offline retest replay with reduced synthetic fixtures. Persistent host restart and remaining `tray_now` values (`0, 2, 3, 4, 7`, and `254` with attached AMS) are not yet verified. |
+| X1 Carbon (`01.12.01.00`) | Live read-only monitoring on stock Prusa Connect `0.1.0-beta.4` with two AMS units. See [X1 Carbon status](#x1-carbon-status). |
 | A1, A2L, P1P, P1S, X1, X1E, X2D, H2S, H2D, H2D Pro, H2C | Read-only profiles with synthetic handshake coverage. Monitoring is unverified. |
 
 Read-only profiles report printer state, nozzle and bed readings, and error
@@ -214,6 +214,28 @@ go run ./cmd/panda-connect-probe \
 an external `kind: driver` module over `sdk/driverwire` (`driverwire.Run`) for
 stock Prusa Connect `v0.1.0-beta.4` (`go 1.27.5`, SDK `v0.1.0-beta.4`). It is
 separate from the in-process H3C-capable driver and custom `server/` build.
+
+### X1 Carbon status
+
+**Monitoring only.** The Linux ARM64 module runs on stock Prusa Connect Local
+`0.1.0-beta.4`. On an X1 Carbon with firmware `01.12.01.00`, live checks
+confirmed eight AMS slots, nozzle, bed and chamber temperatures, print progress
+and a switch from A2 to B2. Connect reported a pause during a filament feed
+fault. A fresh observer joined after the operator cleared the fault and resumed
+the print, then reported completion. The resume itself was not observed.
+
+With a simulated printer, the same stock server retained one job through a
+disconnect while paused and server restarts during printing and after completion.
+The repository includes reduced synthetic fixtures for the driver replay tests,
+not raw captures or a stock server installation.
+
+Status refresh is the only command. This module does not expose printer storage,
+thumbnails, uploads, camera feeds, print controls or filament usage counters.
+AMS material readings are not spool assignments. Stock beta.4 uses the module's
+baseline directly, so the UI can report that no capability profile matched
+even while monitoring works.
+
+### Module contract
 
 - **Module identity:** short name `panda-connect`, version `0.1.0`, license
   `AGPL-3.0-only`, Go module path `github.com/skaronator/panda-connect`

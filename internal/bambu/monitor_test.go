@@ -192,8 +192,29 @@ func TestX1CFinishReplayAndReconnect(t *testing.T) {
 			}
 		}
 		for path := range state {
-			if path == "/temperature/chamber" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
-				t.Errorf("unexpected chamber or AMS projection patch %s = %s", path, state[path])
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Errorf("unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", path, state[path])
+			}
+		}
+		if got := string(state["/temperature/chamber"]); got != "null" {
+			t.Errorf("/temperature/chamber = %q, want null when absent", got)
+		}
+		if initial {
+			cleaned := make(map[string]json.RawMessage, len(state))
+			for path, raw := range state {
+				if string(raw) != "null" {
+					cleaned[path] = raw
+				}
+			}
+			tree := connectorapi.ReadTools(cleaned)
+			if head := tree.Tool("0"); head == nil || !head.HasFeeder() || head.Feeder.SlotCount != 8 || head.Feeder.Model != "" {
+				t.Errorf("unexpected X1C finish feeder: %+v", head)
+			}
+			if len(tree.Slots("0")) != 8 {
+				t.Errorf("unexpected X1C finish slots: %v", tree.Slots("0"))
+			}
+			if slot := tree.Tool("0.0"); slot == nil || slot.Material != nil || slot.Reported != nil || slot.Active != nil {
+				t.Errorf("X1C finish synthetic frame invented occupancy or selection: %+v", slot)
 			}
 		}
 	}
@@ -315,8 +336,19 @@ func TestX1CRunningReplayAndReconnect(t *testing.T) {
 			}
 		}
 		for path := range state {
-			if path == "/temperature/chamber" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
-				t.Errorf("unexpected chamber or AMS projection patch %s = %s", path, state[path])
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Errorf("unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", path, state[path])
+			}
+		}
+		if got := string(state["/temperature/chamber"]); got != "null" {
+			t.Errorf("/temperature/chamber = %q, want null when absent", got)
+		}
+		if initial {
+			if got := string(state["/bambu/external_spool/active"]); got != "true" {
+				t.Errorf("/bambu/external_spool/active = %q, want true", got)
+			}
+			if got := string(state[connectorapi.ToolPath("0", connectorapi.FeederSlotCount)]); got != "null" {
+				t.Errorf("feeder slot_count = %q, want null when topology absent", got)
 			}
 		}
 	}
@@ -399,12 +431,20 @@ func TestX1CRunningReplayAndReconnect(t *testing.T) {
 			values["/tools/0/nozzle_temp"] != strconv.Itoa(sample.nozzle) ||
 			values["/tools/0/nozzle_target_temp"] != "245" ||
 			values["/tools/0/features/nozzle_diameter"] != "0.4" ||
-			values["/bambu/print_error"] != "0" || values["/bambu/hms"] != "[]" {
+			values["/bambu/print_error"] != "0" || values["/bambu/hms"] != "[]" ||
+			values["/temperature/chamber"] != "null" {
 			t.Fatalf("frame %d unexpected RUNNING projection: %v", i+1, values)
 		}
+		wantExt := ""
+		if i == 0 {
+			wantExt = "true"
+		}
+		if values["/bambu/external_spool/active"] != wantExt {
+			t.Fatalf("frame %d /bambu/external_spool/active = %q, want %q", i+1, values["/bambu/external_spool/active"], wantExt)
+		}
 		for path := range values {
-			if path == "/temperature/chamber" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
-				t.Fatalf("frame %d unexpected chamber or AMS projection patch %s = %s", i+1, path, values[path])
+			if path == "/temperature/chamber_target" || path == "/tools/0/feeder/type" || path == "/tools/0/feeder/model" || path == "/bambu/inventory_known" || strings.HasPrefix(path, "/bambu/ams") || strings.HasPrefix(path, "/ams") {
+				t.Fatalf("frame %d unexpected chamber target, feeder label/type, or legacy AMS patch %s = %s", i+1, path, values[path])
 			}
 		}
 	}

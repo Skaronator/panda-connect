@@ -835,7 +835,11 @@ func TestCaptureOutputPathValidation(t *testing.T) {
 		if err := os.Remove(symlinkSecrets); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Mkdir(symlinkSecrets, 0o755); err != nil {
+		if err := os.Mkdir(symlinkSecrets, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// A restrictive umask would strip the permissions this test needs to reject.
+		if err := os.Chmod(symlinkSecrets, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if w, err := openCaptureFile(filepath.Join(symlinkSecrets, "cap.jsonl"), 1024); err == nil {

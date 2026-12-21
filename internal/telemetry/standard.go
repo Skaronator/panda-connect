@@ -13,14 +13,18 @@ type StandardOptions struct {
 	SingleNozzle          bool
 	AllowUnmarkedSnapshot bool
 	PackedTemps           bool
+	X1CAMS                bool
+	UnpackedChamberTemp   bool
 }
 
 // Standard projects the shared read-only fields. Only single-nozzle
-// profiles assign readings to a tool index; no feeder topology is inferred.
+// profiles assign readings to a tool index; no feeder topology is inferred
+// unless X1CAMS is enabled.
 type Standard struct {
 	config                          StandardOptions
 	initialized                     bool
 	state, task, subtask, start, id string
+	x1c                             x1cAMS
 }
 
 // NewStandard creates a parser for one printer connection.
@@ -56,6 +60,8 @@ func (t *Standard) Parse(frame []byte) (patches []connectorapi.StatePatch, full,
 	var p struct {
 		printReport
 		Device json.RawMessage `json:"device"`
+		AMS    json.RawMessage `json:"ams"`
+		VTTray json.RawMessage `json:"vt_tray"`
 	}
 	if err = json.Unmarshal(envelope.Print, &p); err != nil {
 		return nil, false, false, err
@@ -101,6 +107,17 @@ func (t *Standard) Parse(frame []byte) (patches []connectorapi.StatePatch, full,
 	if len(p.HMS) != 0 && json.Unmarshal(p.HMS, &hms) != nil {
 		return nil, false, false, errInvalidReport
 	}
+	var (
+		chamberPresent bool
+		chamberTemp    *numeric
+	)
+	if t.config.UnpackedChamberTemp {
+		chamberPresent, chamberTemp = parseX1CChamberTemp(p.Device)
+	}
+	var x1cPatches []connectorapi.StatePatch
+	if t.config.X1CAMS {
+		x1cPatches = t.x1c.parse(p.AMS, p.VTTray, full)
+	}
 	put := func(path string, value any) {
 		raw, _ := json.Marshal(value) // only JSON-safe scalars and decoded HMS values
 		patches = append(patches, connectorapi.StatePatch{Path: path, Value: raw})
@@ -132,6 +149,13 @@ func (t *Standard) Parse(frame []byte) (patches []connectorapi.StatePatch, full,
 			put(field.path, nil)
 		}
 	}
+	if t.config.UnpackedChamberTemp {
+		if chamberTemp != nil {
+			put("/temperature/chamber", *chamberTemp)
+		} else if full || chamberPresent {
+			put("/temperature/chamber", nil)
+		}
+	}
 	if t.config.SingleNozzle {
 		if p.NozzleDiameter != nil {
 			put("/tools/0/features/nozzle_diameter", *p.NozzleDiameter)
@@ -139,6 +163,7 @@ func (t *Standard) Parse(frame []byte) (patches []connectorapi.StatePatch, full,
 			put("/tools/0/features/nozzle_diameter", nil)
 		}
 	}
+	patches = append(patches, x1cPatches...)
 	if full || len(p.HMS) != 0 {
 		put("/bambu/hms", hms)
 	}

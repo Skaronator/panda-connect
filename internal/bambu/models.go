@@ -37,7 +37,7 @@ var enabledModels = [...]modelProfile{
 	monitorCandidate("P1S", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	monitorCandidate("X1", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	{product: "Bambu Lab X1-Carbon", device: connectorapi.DeviceModel{Model: "X1 Carbon", DisplayName: "Bambu Lab X1 Carbon", Vendor: "Bambu Lab"},
-		monitor: telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}},
+		monitor: telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true, X1CAMS: true, UnpackedChamberTemp: true}},
 	monitorCandidate("X1E", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),
 	monitorCandidate("X2D", telemetry.StandardOptions{AllowUnmarkedSnapshot: true, PackedTemps: true}),
 	monitorCandidate("H2S", telemetry.StandardOptions{SingleNozzle: true, AllowUnmarkedSnapshot: true}),

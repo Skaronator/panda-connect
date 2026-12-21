@@ -18,7 +18,7 @@ connection, the Bambu Connect app, or a local Prusa Connect checkout. The
 | --- | --- |
 | H3C (`01.01.03.00`) | Live monitoring, PrintTool and AMS 3H inventory, FTPS browsing, and H.264 video over WebRTC. The live API returned control descriptors and rejected invalid inputs. Valid controls, uploads, and print starts have only been tested with a printer fake. |
 | A1 mini (`01.07.02.00`) and P2S (`01.02.00.00`) | Read-only monitoring tested with fakes. The firmware versions come from fixtures. |
-| X1 Carbon (`01.12.01.00`) | Exact `ota.product_name` (`Bambu Lab X1-Carbon`) and unmarked `FINISH` and `RUNNING` `push_status` shapes confirmed from 60s captures; offline replay tested with reduced synthetic fixtures. Live driver integration, idle snapshots, and AMS projection are not yet verified. |
+| X1 Carbon (`01.12.01.00`) | Exact `ota.product_name` (`Bambu Lab X1-Carbon`), unmarked `FINISH`/`IDLE`/`RUNNING`/`PAUSE` `push_status` shapes, `tray_now` `1`/`5`/`6`/`255` (A2/B2/B3/none), pause `print_error`/HMS, and job ID continuity across driver restarts confirmed from sanitized offline retest replay with reduced synthetic fixtures. Persistent host restart and remaining `tray_now` values (`0, 2, 3, 4, 7`, and `254` with attached AMS) are not yet verified. |
 | A1, A2L, P1P, P1S, X1, X1E, X2D, H2S, H2D, H2D Pro, H2C | Read-only profiles with synthetic handshake coverage. Monitoring is unverified. |
 
 Read-only profiles report printer state, nozzle and bed readings, and error
@@ -248,6 +248,18 @@ separate from the in-process H3C-capable driver and custom `server/` build.
   `replace` pulls the root SDK via MVS and beta.1 `resourcehost` did not
   implement `deviceapi.Fleet.Send` or `storageapi.Files.Move`. `.github/workflows/ci.yml`
   was bumped to Go `1.27.5`; `Dockerfile` keeps its pinned base-image digest.
+- **X1C telemetry projection:** only the `Bambu Lab X1-Carbon` profile maps
+  `print.ams` units `0..1` (trays `0..3`) onto head `0` feeder slots `0.0..0.7`
+  by stable index `4*unit+local`, omitting `feeder/model`, `feeder/type`, and
+  MMU codes. Active external spool selection (`tray_now: "254"`) is reported
+  under `/bambu/external_spool/...` (and on head `0` only when confirmed no
+  feeder is attached, `slot_count: 0`); unloaded `vt_tray` config and external
+  usage are never published. `/temperature/chamber` comes only from unpacked
+  `print.device.ctc.info.temp` in `0..120` °C with no target. Offline retest
+  captures confirm global `tray_now` values `1` (A2->`0.1`), `5` (B2->`0.5`),
+  `6` (B3->`0.6`), and `255` (none); `0, 2, 3, 4, 7` and `254` with attached AMS
+  remain unverified on hardware. Malformed optional AMS, `vt_tray`, or chamber
+  fields fail closed to unknown/cleared state without ending the monitor session.
 - **Reproducible Linux ARM64 packaging:**
 
 ```sh
@@ -396,7 +408,9 @@ tests use TLS MQTT, FTPS, and RTSP fakes and never contact a printer.
 [A1 mini reports](https://github.com/sksat/bambu-rs/tree/ad3da2b6e86bae853eafc51d4fb487dc0efebf87/tests/fixtures),
 a reduced public [P2S version reply](https://github.com/ClusterM/open-bamboo-networking/blob/fcba35db1036a3dd09dcae40c84a7bb792c48c8a/research/12.01-status.md),
 and reduced synthetic X1 Carbon fixtures (`x1c-version.synthetic.json`,
-`x1c-finish.synthetic.json`, `x1c-running.synthetic.json`).
+`x1c-finish.synthetic.json`, `x1c-running.synthetic.json`,
+`x1c-ams-a2-running.synthetic.json`, `x1c-ams-b2-pause-hms.synthetic.json`,
+`x1c-ams-b2-resumed.synthetic.json`, `x1c-ams-finish.synthetic.json`).
 Files ending in `.synthetic.json` are test inputs, not hardware captures.
 
 Dependencies are pinned in [`go.mod`](go.mod) and [`server/go.mod`](server/go.mod).

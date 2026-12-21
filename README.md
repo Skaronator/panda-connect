@@ -218,8 +218,9 @@ separate from the in-process H3C-capable driver and custom `server/` build.
 ### X1 Carbon status
 
 **Monitoring only.** The Linux ARM64 module runs on stock Prusa Connect Local
-`0.1.0-beta.4`. On an X1 Carbon with firmware `01.12.01.00`, live checks
-confirmed eight AMS slots, nozzle, bed and chamber temperatures, print progress
+`0.1.0-beta.4`. The X1 Carbon used for live testing ran firmware `01.12.01.00`
+in **LAN-only mode** with two AMS units. Live checks confirmed all eight AMS
+slots, nozzle, bed and chamber temperatures, print progress
 and a switch from A2 to B2. Connect reported a pause during a filament feed
 fault. A fresh observer joined after the operator cleared the fault and resumed
 the print, then reported completion. The resume itself was not observed.
